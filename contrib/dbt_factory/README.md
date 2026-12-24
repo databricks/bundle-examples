@@ -77,7 +77,7 @@ dbt_factory/
 ├── resources/__init__.py       # PyDABs glue: manifest -> generated job (the only integration code)
 ├── src/
 │   ├── models/                 # your dbt models (example: orders_raw, orders_daily)
-│   └── databricks_dbt_factory/ # vendored factory library (trimmed; see NOTICE)
+│   └── databricks_dbt_factory/ # vendored factory library (verbatim upstream; see NOTICE)
 ├── target/manifest.json        # committed dbt manifest, read at deploy time (regenerate with `make manifest`)
 ├── tests/                      # tests for the vendored factory + the PyDABs integration
 ├── pyproject.toml              # dependencies (installed into .venv via `uv sync`)

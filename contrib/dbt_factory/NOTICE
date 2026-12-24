@@ -5,9 +5,9 @@ This project includes code adapted from the "databricks-dbt-factory" library.
     Adapted from: commit f0fc2772b4678c6b67f8397581978616541e92e1 (v0.5.0)
     Location:     src/databricks_dbt_factory/
 
-The code under src/databricks_dbt_factory/ originates from that repository (trimmed to the
-serverless + notebook-task subset used here, then reformatted to this repository's style) and is
-provided under the MIT
+The code under src/databricks_dbt_factory/ originates from that repository and is copied
+verbatim (byte-identical) from the commit above; only file_io.py, job_spec.py and main.py are not
+included. It is provided under the MIT
 license reproduced below, which this NOTICE preserves for attribution. All other files are
 part of the bundle-examples repository and are covered by that repository's license.
 

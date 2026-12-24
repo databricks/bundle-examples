@@ -1,4 +1,5 @@
 import json
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -7,6 +8,38 @@ from databricks_dbt_factory.utils import DYNAMIC_VALUE_REFERENCE
 
 
 _MAX_NOTEBOOK_BASE_PARAMETERS_BYTES = 1_000_000
+_SECRET_ENV_NAME = re.compile(r"DBT_ENV_SECRET_[A-Za-z0-9_]+")
+_SECRET_ENV_FORMAT = "NAME=scope/key"
+
+
+def _validate_secret_env(secret_env: dict[str, tuple[str, str]]) -> None:
+    """Rejects names dbt does not scrub from its logs, and scope/key references that cannot be read."""
+    for name, (scope, key) in secret_env.items():
+        if not _SECRET_ENV_NAME.fullmatch(name):
+            raise ValueError(
+                f"secret environment variable {name!r} must match DBT_ENV_SECRET_<NAME> "
+                "(letters, digits, underscores); dbt only scrubs variables with that prefix from its logs."
+            )
+        for part in (scope, key):
+            if not part or "/" in part or DYNAMIC_VALUE_REFERENCE.search(part):
+                raise ValueError(
+                    f"secret {name!r} needs a nonempty scope and key without '/' or dynamic value references."
+                )
+
+
+def parse_secret_env(entries: list[str]) -> dict[str, tuple[str, str]]:
+    """Parses repeated `NAME=scope/key` entries into `{NAME: (scope, key)}`."""
+    secret_env: dict[str, tuple[str, str]] = {}
+    for entry in entries:
+        name, separator, reference = entry.partition("=")
+        parts = reference.split("/")
+        if not separator or not name or len(parts) != 2 or not all(parts):
+            raise ValueError(f"secret environment entry {entry!r} must have the form {_SECRET_ENV_FORMAT}.")
+        if name in secret_env:
+            raise ValueError(f"secret environment variable {name!r} is given more than once.")
+        secret_env[name] = (parts[0], parts[1])
+    _validate_secret_env(secret_env)
+    return secret_env
 
 
 class TaskType(Enum):
@@ -70,9 +103,18 @@ class DbtTaskOptions:
     job_cluster_key: str | None = None
     """Job cluster key for running tasks on job compute instead of serverless."""
 
+    secret_env: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Optional environment variables the notebook runner fills from `dbutils.secrets.get(scope, key)`,
+    as `{NAME: (scope, key)}`. Only the references are written to the job spec. Names must start with
+    `DBT_ENV_SECRET_` so dbt scrubs the values from its logs. Requires `TaskType.NOTEBOOK`."""
+
     def __post_init__(self):
         if not isinstance(self.task_type, TaskType):
             object.__setattr__(self, "task_type", TaskType(self.task_type))
+        if self.secret_env:
+            if self.task_type is not TaskType.NOTEBOOK:
+                raise ValueError("secret_env requires task_type=NOTEBOOK; a native dbt task cannot load secrets.")
+            _validate_secret_env(self.secret_env)
         if self.task_type is TaskType.NOTEBOOK:
             if not self.notebook_path:
                 raise ValueError("notebook_path is required when task_type=NOTEBOOK.")
@@ -151,6 +193,8 @@ class DbtTask:
             base_parameters["project_directory"] = self.options.project_directory
         if self.options.profiles_directory:
             base_parameters["profiles_directory"] = self.options.profiles_directory
+        if self.options.secret_env:
+            base_parameters["secret_env"] = json.dumps({n: list(ref) for n, ref in self.options.secret_env.items()})
 
         serialized_size = len(json.dumps(base_parameters, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
         if serialized_size > _MAX_NOTEBOOK_BASE_PARAMETERS_BYTES:

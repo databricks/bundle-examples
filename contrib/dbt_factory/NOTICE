@@ -6,8 +6,9 @@ This project includes code adapted from the "databricks-dbt-factory" library.
     Location:     src/databricks_dbt_factory/
 
 The code under src/databricks_dbt_factory/ originates from that repository and is copied
-verbatim (byte-identical) from the commit above; only file_io.py, job_spec.py and main.py are not
-included. It is provided under the MIT
+verbatim (byte-identical) from the commit above; only main.py is not included. The upstream unit
+tests under tests/ are copied from the same commit as well. This code and
+these tests are provided under the MIT
 license reproduced below, which this NOTICE preserves for attribution. All other files are
 part of the bundle-examples repository and are covered by that repository's license.
 

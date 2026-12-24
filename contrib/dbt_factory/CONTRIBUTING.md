@@ -127,8 +127,7 @@ The workflow is always **upstream first, then sync here**:
    - `contrib/dbt_factory/src/databricks_dbt_factory/`
    - `contrib/templates/dbt-factory/template/{{.project_name}}/src/databricks_dbt_factory/`
 
-   Only a subset of upstream is vendored: `file_io.py`, `job_spec.py` and `main.py` are
-   intentionally left out (`VENDOR_EXCLUDE` in
+   Only `main.py` (the CLI entry point) is intentionally left out (`VENDOR_EXCLUDE` in
    [`dbt-factory-vendor-sync.yml`](../../.github/workflows/dbt-factory-vendor-sync.yml)). If upstream
    adds, removes or renames a file, either vendor it or update `VENDOR_EXCLUDE`.
 4. **Update both `NOTICE` files** (`contrib/dbt_factory/NOTICE` and the template's
@@ -142,11 +141,21 @@ The workflow is always **upstream first, then sync here**:
    (for example v0.5.0 dropped the `file:` term from generic-test selectors). Refresh it, review the
    diff to confirm it contains only the intended upstream change, and call it out in the PR.
 
-   **Tests are not synced.** `vendor-sync` only compares `src/databricks_dbt_factory/`. The tests
-   here (`tests/`) are adapted from upstream and maintained by hand, so they can differ from
-   upstream's, and new upstream tests are not picked up automatically. Port the ones that matter for
-   the vendored code you use. Upstream tests for features exposed only through unvendored files
-   (such as the `main.py` CLI) are not needed here.
+   **Upstream's unit tests are vendored too, byte-identical.** Copy these from the same upstream
+   commit into `tests/` in **both** copies, together with every file in upstream's `tests/test_data/`:
+   `__init__.py`, `conftest.py`, `test_dbt_factory.py`, `test_dbt_factory_selection.py`,
+   `test_dbt_task.py`, `test_file_io.py`, `test_job_partition.py`, `test_job_spec.py`,
+   `test_runner_secret_env.py`, `test_selection.py`, `test_task_factory.py` and `test_utils.py`.
+   Not vendored: `test_app.py` and `test_app_select_file.py` (they test `main.py`) and
+   `tests/integration/` (they need dbt and a workspace). `vendor-sync` does **not** check these files
+   (it only compares `src/databricks_dbt_factory/`), so use the diff in [Testing a sync](#testing-a-sync).
+   If upstream adds a unit test that only needs vendored modules, vendor it as well.
+
+   Everything else under `tests/` is local to this project and is **not** synced:
+   `test_example_tasks.py` and `example_factory.py` (notebook-task rendering and the snapshot test),
+   `update_expected_tasks.py`, `test_load_resources.py` (the PyDABs glue), `e2e/` (example only), and
+   `test_data/example_manifest.json` / `test_data/expected_tasks.json`. Keep local tests out of the
+   upstream file names so a sync never overwrites them.
 
 #### Testing a sync
 
@@ -159,10 +168,17 @@ Run these in order after syncing (or after touching anything under the vendored 
    $ UP=$(mktemp -d) && git init -q "$UP" \
        && git -C "$UP" remote add origin https://github.com/mwojtyczka/databricks-dbt-factory \
        && git -C "$UP" fetch -q --depth 1 origin "$SHA" && git -C "$UP" checkout -q FETCH_HEAD
-   $ EXCL="-x file_io.py -x job_spec.py -x main.py -x __pycache__"
+   $ EXCL="-x main.py -x __pycache__"
    $ diff -r $EXCL "$UP/src/databricks_dbt_factory" src/databricks_dbt_factory   # example vs upstream
    $ diff -r -x __pycache__ src/databricks_dbt_factory \
        "../templates/dbt-factory/template/{{.project_name}}/src/databricks_dbt_factory"  # example vs template
+   $ T="../templates/dbt-factory/template/{{.project_name}}/tests"    # the vendored unit tests (not checked by CI)
+   $ for f in __init__.py conftest.py test_dbt_factory.py test_dbt_factory_selection.py test_dbt_task.py \
+       test_file_io.py test_job_partition.py test_job_spec.py test_runner_secret_env.py test_selection.py \
+       test_task_factory.py test_utils.py; do \
+       cmp "$UP/tests/$f" "tests/$f"; cmp "$UP/tests/$f" "$T/$f"; done
+   $ for f in "$UP"/tests/test_data/*; do \
+       cmp "$f" "tests/test_data/$(basename "$f")"; cmp "$f" "$T/test_data/$(basename "$f")"; done
    ```
 
    No output means success. Also confirm both `NOTICE` files cite the same commit and version.

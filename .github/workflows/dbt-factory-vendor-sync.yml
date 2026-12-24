@@ -33,7 +33,7 @@ jobs:
       # relative to the core dir). The vendored set must equal upstream minus
       # these, so dropping a vendored file — or upstream adding one — fails the
       # check instead of passing silently.
-      VENDOR_EXCLUDE: file_io.py job_spec.py main.py
+      VENDOR_EXCLUDE: main.py
 
     steps:
       - name: Checkout repository

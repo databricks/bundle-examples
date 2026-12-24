@@ -17,7 +17,8 @@ dev = [
     # exact installed version at deploy time. Pin/lock it for fully reproducible deploys.
     "dbt-databricks>=1.8.0,<2.0.0",
     "pytest",
-    "ruff",
+    # Keep in sync with the ruff version in .github/workflows/fmt.yml (the CI format gate).
+    "ruff==0.9.1",
 ]
 
 [build-system]
@@ -30,3 +31,5 @@ packages = ["src/databricks_dbt_factory"]
 
 [tool.ruff]
 line-length = 120
+# The vendored notebook is copied verbatim from upstream, which excludes it from formatting.
+extend-exclude = ["src/databricks_dbt_factory/notebook"]

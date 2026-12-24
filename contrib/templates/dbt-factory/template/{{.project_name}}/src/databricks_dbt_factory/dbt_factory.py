@@ -946,9 +946,7 @@ class DbtFactory:
         resource_type = node_info["resource_type"]
         if resource_type not in self.task_factories:
             return False
-        if bundle and resource_type == "test" and full_name not in standalone_test_ids:
-            return False
-        return True
+        return not (bundle and resource_type == "test" and full_name not in standalone_test_ids)
 
     def _emitted_unit_test_ids(self, dbt_unit_tests: dict, dbt_nodes: dict) -> list[str]:
         """

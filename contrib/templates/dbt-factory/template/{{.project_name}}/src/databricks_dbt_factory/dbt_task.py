@@ -6,7 +6,6 @@ from typing import Any
 
 from databricks_dbt_factory.utils import DYNAMIC_VALUE_REFERENCE
 
-
 _MAX_NOTEBOOK_BASE_PARAMETERS_BYTES = 1_000_000
 _SECRET_ENV_NAME = re.compile(r"DBT_ENV_SECRET_[A-Za-z0-9_]+")
 _SECRET_ENV_FORMAT = "NAME=scope/key"

@@ -254,5 +254,8 @@ def read_dbt_manifest(path: str) -> dict:
     except json.JSONDecodeError as e:
         raise ValueError(f"Error parsing JSON from manifest file: {path}. Details: {e}") from e
     if not isinstance(manifest, dict):
-        raise ValueError(f"Manifest file {path} must contain a JSON object, got {type(manifest).__name__}.")
+        # ValueError, not TypeError: `main` reports ValueError as a clean error and lets a TypeError escape.
+        raise ValueError(  # noqa: TRY004
+            f"Manifest file {path} must contain a JSON object, got {type(manifest).__name__}."
+        )
     return manifest

@@ -2,7 +2,7 @@ This project includes code adapted from the "databricks-dbt-factory" library.
 
     Source:       https://github.com/mwojtyczka/databricks-dbt-factory
     Full history: https://github.com/mwojtyczka/databricks-dbt-factory/commits/main
-    Adapted from: commit 7d4056ce02107cfeb17a4ef02097536ed3c5402d (v0.5.0)
+    Adapted from: commit f0fc2772b4678c6b67f8397581978616541e92e1 (v0.5.0)
     Location:     src/databricks_dbt_factory/
 
 The code under src/databricks_dbt_factory/ originates from that repository (trimmed to the

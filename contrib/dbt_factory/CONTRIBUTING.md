@@ -150,7 +150,7 @@ The workflow is always **upstream first, then sync here**:
    Not vendored: `test_app.py` and `test_app_select_file.py` (they test `main.py`) and
    `tests/integration/` (they need dbt and a workspace). `vendor-sync` checks all of them: every
    upstream test file except those matching `TESTS_EXCLUDE` in the workflow must be present and
-   byte-identical in both copies (local-only extra files are allowed). If upstream adds a unit test
+   byte-identical in both copies. If upstream adds a unit test
    that only needs vendored modules, vendor it; if it needs something not vendored, add it to
    `TESTS_EXCLUDE`. You can reproduce the check with the diff in [Testing a sync](#testing-a-sync).
 
@@ -175,13 +175,10 @@ Run these in order after syncing (or after touching anything under the vendored 
    $ diff -r $EXCL "$UP/src/databricks_dbt_factory" src/databricks_dbt_factory   # example vs upstream
    $ diff -r -x __pycache__ src/databricks_dbt_factory \
        "../templates/dbt-factory/template/{{.project_name}}/src/databricks_dbt_factory"  # example vs template
-   $ T="../templates/dbt-factory/template/{{.project_name}}/tests"    # the vendored unit tests (not checked by CI)
-   $ for f in __init__.py conftest.py test_dbt_factory.py test_dbt_factory_selection.py test_dbt_task.py \
-       test_file_io.py test_job_partition.py test_job_spec.py test_runner_secret_env.py test_selection.py \
-       test_task_factory.py test_utils.py; do \
-       cmp "$UP/tests/$f" "tests/$f"; cmp "$UP/tests/$f" "$T/$f"; done
-   $ for f in "$UP"/tests/test_data/*; do \
-       cmp "$f" "tests/test_data/$(basename "$f")"; cmp "$f" "$T/test_data/$(basename "$f")"; done
+   $ T="../templates/dbt-factory/template/{{.project_name}}/tests"
+   $ (cd "$UP/tests" && find . -type f -not -path '*/__pycache__/*' -not -path './integration/*' \
+       -not -name 'test_app*.py') | while read -r f; do \
+       cmp "$UP/tests/$f" "tests/$f"; cmp "$UP/tests/$f" "$T/$f"; done   # the vendored unit tests
    ```
 
    No output means success. Also confirm both `NOTICE` files cite the same commit and version.

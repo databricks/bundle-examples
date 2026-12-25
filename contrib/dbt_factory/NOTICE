@@ -2,12 +2,13 @@ This project includes code adapted from the "databricks-dbt-factory" library.
 
     Source:       https://github.com/mwojtyczka/databricks-dbt-factory
     Full history: https://github.com/mwojtyczka/databricks-dbt-factory/commits/main
-    Adapted from: commit c830e20e9fb5196d7a10c42cf054cfd4d91eba46 (v0.4.0)
+    Adapted from: commit f0fc2772b4678c6b67f8397581978616541e92e1 (v0.5.0)
     Location:     src/databricks_dbt_factory/
 
-The code under src/databricks_dbt_factory/ originates from that repository (trimmed to the
-serverless + notebook-task subset used here, then reformatted to this repository's style) and is
-provided under the MIT
+The code under src/databricks_dbt_factory/ originates from that repository and is copied
+verbatim (byte-identical) from the commit above; only main.py is not included. The upstream unit
+tests under tests/ are copied from the same commit as well. This code and
+these tests are provided under the MIT
 license reproduced below, which this NOTICE preserves for attribution. All other files are
 part of the bundle-examples repository and are covered by that repository's license.
 

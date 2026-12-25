@@ -3,6 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from fnmatch import fnmatchcase
 from graphlib import CycleError, TopologicalSorter
+from itertools import pairwise
 
 from databricks_dbt_factory.dbt_task import DbtTask
 from databricks_dbt_factory.utils import MAX_JOB_TASKS, MAX_TASK_KEY_LENGTH
@@ -125,7 +126,7 @@ def _job_order(owner: dict[str, str], dependencies: dict[str, list[str]], anchor
         return list(TopologicalSorter({job: sorted(upstream[job]) for job in sorted(upstream)}).static_order())
     except CycleError as error:
         cycle = error.args[1]
-        needs = "; ".join(f"{key} needs {source}" for key, source in (witness[p] for p in zip(cycle, cycle[1:])))
+        needs = "; ".join(f"{key} needs {source}" for key, source in (witness[p] for p in pairwise(cycle)))
         raise ValueError(
             f"Cannot split by tag: jobs {' -> '.join(cycle)} would depend on each other ({needs}). "
             f"Retag the resources so dependencies between jobs flow one way."

@@ -3,7 +3,10 @@ name: dbt-factory vendor sync
 # Verifies the vendored copy of databricks-dbt-factory has not drifted:
 #   1. each vendored core file is byte-identical to the upstream release named in NOTICE;
 #   2. the example and template copies are byte-identical to each other;
-#   3. both NOTICE files cite the same upstream commit.
+#   3. both NOTICE files cite the same upstream commit;
+#   4. upstream's unit tests (tests/, minus TESTS_EXCLUDE) are vendored byte-identical in both
+#      copies, and tests/ holds nothing else except the local-only files in TESTS_LOCAL
+#      (so a test upstream deleted or renamed cannot linger here).
 # The upstream commit is read from contrib/dbt_factory/NOTICE, so bumping the vendored
 # version is a one-line NOTICE change and this check re-pins to it automatically.
 
@@ -27,13 +30,21 @@ jobs:
       UPSTREAM_REPO: https://github.com/mwojtyczka/databricks-dbt-factory
       EXAMPLE_CORE: contrib/dbt_factory/src/databricks_dbt_factory
       TEMPLATE_CORE: contrib/templates/dbt-factory/template/{{.project_name}}/src/databricks_dbt_factory
+      EXAMPLE_TESTS: contrib/dbt_factory/tests
+      TEMPLATE_TESTS: contrib/templates/dbt-factory/template/{{.project_name}}/tests
       EXAMPLE_NOTICE: contrib/dbt_factory/NOTICE
       TEMPLATE_NOTICE: contrib/templates/dbt-factory/template/{{.project_name}}/NOTICE
       # Upstream core files intentionally NOT vendored (space-separated, paths
       # relative to the core dir). The vendored set must equal upstream minus
       # these, so dropping a vendored file — or upstream adding one — fails the
       # check instead of passing silently.
-      VENDOR_EXCLUDE: file_io.py job_spec.py main.py
+      VENDOR_EXCLUDE: main.py
+      # Upstream test paths intentionally NOT vendored (extended-regex alternatives,
+      # relative to tests/): CLI tests (main.py is not vendored) and integration tests.
+      TESTS_EXCLUDE: '^integration/|^test_app[^/]*\.py$'
+      # Files that exist only here (never overwritten by a sync). Anything else in tests/
+      # must be an upstream file.
+      TESTS_LOCAL: '^(example_factory\.py|test_example_tasks\.py|test_load_resources\.py(\.tmpl)?|update_expected_tasks\.py|e2e/.*|test_data/(example_manifest|expected_tasks)\.json)$'
 
     steps:
       - name: Checkout repository
@@ -148,9 +159,46 @@ jobs:
             fi
           done < <(cd "$EXAMPLE_CORE" && find . -type f | sed 's|^\./||' | sort)
 
+          # --- 8. Upstream unit tests: every upstream test file (minus TESTS_EXCLUDE)
+          #         must be vendored, byte-identical, in both copies; and tests/ must
+          #         hold no other file than the local-only ones (TESTS_LOCAL). ---
+          up_tests="$up/tests"
+          if [ ! -d "$up_tests" ]; then
+            echo "::error::upstream $sha has no tests/ directory — the upstream layout may have changed"
+            exit 1
+          fi
+          list_tests() { (cd "$1" && find . -type f -not -path '*/__pycache__/*' -not -name '*.pyc' -not -path '*/.pytest_cache/*' | sed 's|^\./||' | sort); }
+          want="$(list_tests "$up_tests" | { grep -vE "$TESTS_EXCLUDE" || true; })"
+          # Guard against a TESTS_EXCLUDE that swallows everything (vacuous pass).
+          if [ -z "$want" ]; then
+            echo "::error::no upstream test files left to compare — check TESTS_EXCLUDE"
+            exit 1
+          fi
+          while IFS= read -r rel; do
+            for dir in "$EXAMPLE_TESTS" "$TEMPLATE_TESTS"; do
+              if [ ! -f "$dir/$rel" ]; then
+                echo "::error::upstream test file '$rel' is not vendored in $dir"
+                fail=1
+              elif ! cmp -s "$up_tests/$rel" "$dir/$rel"; then
+                echo "::error file=$dir/$rel::test file '$rel' differs from upstream $sha"
+                diff -u "$up_tests/$rel" "$dir/$rel" | head -40 || true
+                fail=1
+              fi
+            done
+          done <<< "$want"
+          for dir in "$EXAMPLE_TESTS" "$TEMPLATE_TESTS"; do
+            while IFS= read -r rel; do
+              [ -n "$rel" ] || continue
+              if ! printf '%s\n' "$want" | grep -qxF "$rel" && ! printf '%s\n' "$rel" | grep -qE "$TESTS_LOCAL"; then
+                echo "::error file=$dir/$rel::'$rel' is neither an upstream test at $sha nor listed in TESTS_LOCAL — remove it (upstream deleted/renamed it?) or add it to TESTS_LOCAL"
+                fail=1
+              fi
+            done < <(list_tests "$dir")
+          done
+
           if [ "$fail" -ne 0 ]; then
             echo "::error::vendored databricks-dbt-factory has drifted from upstream $sha."
             echo "Re-vendor from upstream at that commit (or update NOTICE if the version changed) so the copies match."
             exit 1
           fi
-          echo "OK: both vendored copies are byte-identical to upstream $sha and to each other."
+          echo "OK: vendored sources and unit tests in both copies are byte-identical to upstream $sha."

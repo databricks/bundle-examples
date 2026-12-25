@@ -11,6 +11,9 @@ Thanks for contributing! This guide covers the **dbt-factory** template
   and the Databricks CLI, with no per-model YAML to maintain.
 - The factory core under `src/databricks_dbt_factory/` is **vendored**, not developed here — see
   [Vendored factory](#vendored-factory).
+- **Expose the most performant defaults, not every option.** The template wires up the factory's
+  recommended options; the upstream CLI offers more, and not all of it belongs in the template. When a
+  sync brings a new upstream option, decide deliberately whether to expose it, and say so in the PR.
 - **Serverless is the default** compute and the **job cluster** path is opt-in; keep both working.
 
 ## Local setup
@@ -137,6 +140,10 @@ The workflow is always **upstream first, then sync here**:
 5. **Adapt the consumers if the API changed** — `resources/__init__.py`, the tests, and
    `tests/test_data/expected_tasks.json` (`make test-update-expected-tasks`) — in both copies, then
    run the Definition-of-Done checks above.
+
+   Syncing the library does **not** expose new upstream options: `resources/__init__.py` decides what
+   the template uses. Leave it unchanged unless the option belongs in the template (see
+   [First principles](#first-principles)), and state the decision in the PR description.
 
    A stale `expected_tasks.json` after a sync is normal when upstream changed what it generates
    (for example v0.5.0 dropped the `file:` term from generic-test selectors). Refresh it, review the

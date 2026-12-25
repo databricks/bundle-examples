@@ -75,6 +75,9 @@ Open the run URL the CLI prints to watch the generated per-model task graph exec
 
 ## Configuring the generated job
 
+The template exposes the factory's most performant default options; it does not surface every
+option of the upstream CLI. This keeps the generated project simple and predictable.
+
 {{ if eq .use_serverless "no" -}}
 The knobs you chose at init are constants at the top of `resources/__init__.py`
 (`BUNDLE_TESTS`, `JOB_CLUSTER_KEY`, `EXTRA_DBT_COMMAND_OPTIONS`); edit them there to change

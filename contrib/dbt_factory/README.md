@@ -146,6 +146,9 @@ in `dev` mode prefixes resources with `[dev your_name]` and pauses the daily sch
 
 ## Configuring the generated job
 
+The template exposes the factory's most performant default options; it does not surface every
+option of the upstream CLI. This keeps the generated project simple and predictable.
+
 A few knobs are exposed as constants at the top of `resources/__init__.py`:
 
 * `BUNDLE_TESTS` — when `True`, single-model tests are bundled into one `dbt test` task per

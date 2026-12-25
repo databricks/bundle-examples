@@ -107,7 +107,8 @@ still matches this example.
 commit recorded in [`NOTICE`](NOTICE). The `dbt-factory vendor-sync` CI check enforces that:
 
 - each vendored file is byte-identical to that upstream commit, and
-- the example and template copies are byte-identical to each other.
+- the example and template copies are byte-identical to each other, and
+- upstream's unit tests (`tests/`, minus `TESTS_EXCLUDE`) are vendored byte-identical in both copies.
 
 So **never edit the factory here** — not even for a one-line fix. The upstream repo is the single
 source of truth, and any local edit makes `vendor-sync` fail.
@@ -147,9 +148,11 @@ The workflow is always **upstream first, then sync here**:
    `test_dbt_task.py`, `test_file_io.py`, `test_job_partition.py`, `test_job_spec.py`,
    `test_runner_secret_env.py`, `test_selection.py`, `test_task_factory.py` and `test_utils.py`.
    Not vendored: `test_app.py` and `test_app_select_file.py` (they test `main.py`) and
-   `tests/integration/` (they need dbt and a workspace). `vendor-sync` does **not** check these files
-   (it only compares `src/databricks_dbt_factory/`), so use the diff in [Testing a sync](#testing-a-sync).
-   If upstream adds a unit test that only needs vendored modules, vendor it as well.
+   `tests/integration/` (they need dbt and a workspace). `vendor-sync` checks all of them: every
+   upstream test file except those matching `TESTS_EXCLUDE` in the workflow must be present and
+   byte-identical in both copies (local-only extra files are allowed). If upstream adds a unit test
+   that only needs vendored modules, vendor it; if it needs something not vendored, add it to
+   `TESTS_EXCLUDE`. You can reproduce the check with the diff in [Testing a sync](#testing-a-sync).
 
    Everything else under `tests/` is local to this project and is **not** synced:
    `test_example_tasks.py` and `example_factory.py` (notebook-task rendering and the snapshot test),

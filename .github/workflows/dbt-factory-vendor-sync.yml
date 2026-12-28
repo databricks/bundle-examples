@@ -6,7 +6,9 @@ name: dbt-factory vendor sync
 #   3. both NOTICE files cite the same upstream commit;
 #   4. upstream's unit tests (tests/, minus TESTS_EXCLUDE) are vendored byte-identical in both
 #      copies, and tests/ holds nothing else except the local-only files in TESTS_LOCAL
-#      (so a test upstream deleted or renamed cannot linger here).
+#      (so a test upstream deleted or renamed cannot linger here);
+#   5. the local-only test files are byte-identical in the example and the template, except
+#      those in TESTS_PER_COPY.
 # The upstream commit is read from contrib/dbt_factory/NOTICE, so bumping the vendored
 # version is a one-line NOTICE change and this check re-pins to it automatically.
 
@@ -45,6 +47,10 @@ jobs:
       # Files that exist only here (never overwritten by a sync). Anything else in tests/
       # must be an upstream file.
       TESTS_LOCAL: '^(example_factory\.py|test_example_tasks\.py|test_load_resources\.py(\.tmpl)?|update_expected_tasks\.py|e2e/.*|test_data/(example_manifest|expected_tasks)\.json)$'
+      # Local-only files that legitimately differ between the copies: the template renders its
+      # PyDABs test from a .tmpl, and only the example has the e2e suite. Every other TESTS_LOCAL
+      # file must be byte-identical in both copies.
+      TESTS_PER_COPY: '^(test_load_resources\.py(\.tmpl)?|e2e/.*)$'
 
     steps:
       - name: Checkout repository
@@ -103,9 +109,13 @@ jobs:
 
           fail=0
 
+          # Files under a directory, relative to it and sorted, without Python and pytest caches
+          # (which `make test` leaves behind locally).
+          list_files() { (cd "$1" && find . -type f -not -path '*/__pycache__/*' -not -name '*.pyc' -not -path '*/.pytest_cache/*' | sed 's|^\./||' | sort); }
+
           # --- 4. The vendored copy must be non-empty, otherwise the per-file loop
           #         below iterates zero files and the job passes vacuously ---
-          ex_file_count="$(cd "$EXAMPLE_CORE" 2>/dev/null && find . -type f | wc -l | tr -d ' ' || echo 0)"
+          ex_file_count="$(list_files "$EXAMPLE_CORE" 2>/dev/null | wc -l | tr -d ' ')" || true
           if [ "$ex_file_count" -eq 0 ]; then
             echo "::error::no vendored files found under $EXAMPLE_CORE — the vendored copy is empty or the path is wrong"
             exit 1
@@ -115,11 +125,11 @@ jobs:
           #         Catches a file deleted from BOTH copies (which the per-file loop,
           #         driven by the example's own file list, would otherwise miss) and
           #         upstream files newly added since the pin. ---
-          expected="$(cd "$up_core" && find . -type f | sed 's|^\./||' | sort)"
+          expected="$(list_files "$up_core")"
           for x in $VENDOR_EXCLUDE; do
             expected="$(printf '%s\n' "$expected" | grep -vxF "$x" || true)"
           done
-          actual="$(cd "$EXAMPLE_CORE" && find . -type f | sed 's|^\./||' | sort)"
+          actual="$(list_files "$EXAMPLE_CORE")"
           if ! diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") >/dev/null; then
             echo "::error::vendored file set does not match upstream $sha minus VENDOR_EXCLUDE ('<' expected, '>' vendored):"
             diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true
@@ -128,11 +138,11 @@ jobs:
           fi
 
           # --- 6. The two vendored copies must contain the same set of files ---
-          if ! diff <(cd "$EXAMPLE_CORE" && find . -type f | sort) \
-                    <(cd "$TEMPLATE_CORE" && find . -type f | sort) >/dev/null; then
+          if ! diff <(list_files "$EXAMPLE_CORE") \
+                    <(list_files "$TEMPLATE_CORE") >/dev/null; then
             echo "::error::example and template vendored copies contain different files:"
-            diff <(cd "$EXAMPLE_CORE" && find . -type f | sort) \
-                 <(cd "$TEMPLATE_CORE" && find . -type f | sort) || true
+            diff <(list_files "$EXAMPLE_CORE") \
+                 <(list_files "$TEMPLATE_CORE") || true
             fail=1
           fi
 
@@ -157,7 +167,7 @@ jobs:
               diff -u "$ex" "$tpl" | head -40 || true
               fail=1
             fi
-          done < <(cd "$EXAMPLE_CORE" && find . -type f | sed 's|^\./||' | sort)
+          done < <(list_files "$EXAMPLE_CORE")
 
           # --- 8. Upstream unit tests: every upstream test file (minus TESTS_EXCLUDE)
           #         must be vendored, byte-identical, in both copies; and tests/ must
@@ -167,8 +177,7 @@ jobs:
             echo "::error::upstream $sha has no tests/ directory — the upstream layout may have changed"
             exit 1
           fi
-          list_tests() { (cd "$1" && find . -type f -not -path '*/__pycache__/*' -not -name '*.pyc' -not -path '*/.pytest_cache/*' | sed 's|^\./||' | sort); }
-          want="$(list_tests "$up_tests" | { grep -vE "$TESTS_EXCLUDE" || true; })"
+          want="$(list_files "$up_tests" | { grep -vE "$TESTS_EXCLUDE" || true; })"
           # Guard against a TESTS_EXCLUDE that swallows everything (vacuous pass).
           if [ -z "$want" ]; then
             echo "::error::no upstream test files left to compare — check TESTS_EXCLUDE"
@@ -189,16 +198,35 @@ jobs:
           for dir in "$EXAMPLE_TESTS" "$TEMPLATE_TESTS"; do
             while IFS= read -r rel; do
               [ -n "$rel" ] || continue
-              if ! printf '%s\n' "$want" | grep -qxF "$rel" && ! printf '%s\n' "$rel" | grep -qE "$TESTS_LOCAL"; then
+              if ! grep -qxF -- "$rel" <<< "$want" && ! grep -qE -- "$TESTS_LOCAL" <<< "$rel"; then
                 echo "::error file=$dir/$rel::'$rel' is neither an upstream test at $sha nor listed in TESTS_LOCAL — remove it (upstream deleted/renamed it?) or add it to TESTS_LOCAL"
                 fail=1
               fi
-            done < <(list_tests "$dir")
+            done < <(list_files "$dir")
           done
+
+          # --- 9. Local-only test files: identical in the example and the template,
+          #         except those in TESTS_PER_COPY. ---
+          shared_local="$( { list_files "$EXAMPLE_TESTS"; list_files "$TEMPLATE_TESTS"; } | sort -u \
+            | { grep -E -- "$TESTS_LOCAL" || true; } | { grep -vE -- "$TESTS_PER_COPY" || true; })"
+          if [ -z "$shared_local" ]; then
+            echo "::error::no local-only test files left to compare — check TESTS_LOCAL and TESTS_PER_COPY"
+            exit 1
+          fi
+          while IFS= read -r rel; do
+            if [ ! -f "$EXAMPLE_TESTS/$rel" ] || [ ! -f "$TEMPLATE_TESTS/$rel" ]; then
+              echo "::error::local-only test file '$rel' must exist in both $EXAMPLE_TESTS and $TEMPLATE_TESTS"
+              fail=1
+            elif ! cmp -s "$EXAMPLE_TESTS/$rel" "$TEMPLATE_TESTS/$rel"; then
+              echo "::error file=$TEMPLATE_TESTS/$rel::local-only test file '$rel' differs between the example and the template"
+              diff -u "$EXAMPLE_TESTS/$rel" "$TEMPLATE_TESTS/$rel" | head -40 || true
+              fail=1
+            fi
+          done <<< "$shared_local"
 
           if [ "$fail" -ne 0 ]; then
             echo "::error::vendored databricks-dbt-factory has drifted from upstream $sha."
             echo "Re-vendor from upstream at that commit (or update NOTICE if the version changed) so the copies match."
             exit 1
           fi
-          echo "OK: vendored sources and unit tests in both copies are byte-identical to upstream $sha."
+          echo "OK: vendored sources and unit tests in both copies are byte-identical to upstream $sha, and the local-only tests match across copies."

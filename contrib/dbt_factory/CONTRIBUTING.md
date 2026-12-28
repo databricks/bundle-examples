@@ -111,7 +111,8 @@ commit recorded in [`NOTICE`](NOTICE). The `dbt-factory vendor-sync` CI check en
 
 - each vendored file is byte-identical to that upstream commit, and
 - the example and template copies are byte-identical to each other, and
-- upstream's unit tests (`tests/`, minus `TESTS_EXCLUDE`) are vendored byte-identical in both copies.
+- upstream's unit tests (`tests/`, minus `TESTS_EXCLUDE`) are vendored byte-identical in both copies, and
+- the local-only tests are byte-identical in both copies (except `TESTS_PER_COPY`).
 
 So **never edit the factory here** — not even for a one-line fix. The upstream repo is the single
 source of truth, and any local edit makes `vendor-sync` fail.
@@ -149,46 +150,39 @@ The workflow is always **upstream first, then sync here**:
    (for example v0.5.0 dropped the `file:` term from generic-test selectors). Refresh it, review the
    diff to confirm it contains only the intended upstream change, and call it out in the PR.
 
-   **Upstream's unit tests are vendored too, byte-identical.** Copy these from the same upstream
-   commit into `tests/` in **both** copies, together with every file in upstream's `tests/test_data/`:
-   `__init__.py`, `conftest.py`, `test_dbt_factory.py`, `test_dbt_factory_selection.py`,
-   `test_dbt_task.py`, `test_file_io.py`, `test_job_partition.py`, `test_job_spec.py`,
-   `test_runner_secret_env.py`, `test_selection.py`, `test_task_factory.py` and `test_utils.py`.
-   Not vendored: `test_app.py` and `test_app_select_file.py` (they test `main.py`) and
-   `tests/integration/` (they need dbt and a workspace). `vendor-sync` checks all of them: every
-   upstream test file except those matching `TESTS_EXCLUDE` in the workflow must be present and
-   byte-identical in both copies. If upstream adds a unit test
-   that only needs vendored modules, vendor it; if it needs something not vendored, add it to
-   `TESTS_EXCLUDE`. You can reproduce the check with the diff in [Testing a sync](#testing-a-sync).
+   **Upstream's unit tests are vendored too, byte-identical.** Copy every file under upstream's
+   `tests/` (including `tests/test_data/`) from the same commit into `tests/` in **both** copies,
+   except the paths matching `TESTS_EXCLUDE` in the workflow: the CLI tests (`test_app*.py`, which
+   test `main.py`) and `tests/integration/` (which needs dbt and a workspace). `vendor-sync` requires
+   every other upstream test file to be present and byte-identical in both copies, and fails on any
+   file in `tests/` that is neither upstream's nor local-only, so remove tests upstream deleted or
+   renamed. If upstream adds a unit test that needs something not vendored, add it to
+   `TESTS_EXCLUDE`. You can reproduce the check with the script in [Testing a sync](#testing-a-sync).
 
    Everything else under `tests/` is local to this project and is **not** synced:
    `test_example_tasks.py` and `example_factory.py` (notebook-task rendering and the snapshot test),
    `update_expected_tasks.py`, `test_load_resources.py` (the PyDABs glue), `e2e/` (example only), and
-   `test_data/example_manifest.json` / `test_data/expected_tasks.json`. Keep local tests out of the
-   upstream file names so a sync never overwrites them.
+   `test_data/example_manifest.json` / `test_data/expected_tasks.json` (`TESTS_LOCAL` in the
+   workflow). Keep local tests out of the upstream file names so a sync never overwrites them.
+   Except for `test_load_resources.py` (rendered from a `.tmpl` in the template) and `e2e/`
+   (`TESTS_PER_COPY`), the local-only files must be byte-identical in both copies.
 
 #### Testing a sync
 
 Run these in order after syncing (or after touching anything under the vendored directories):
 
-1. **Byte-identical check** — reproduces the `vendor-sync` CI job. From `contrib/dbt_factory`:
+1. **Byte-identical check** — runs the `vendor-sync` CI job's script locally. From the repository
+   root:
 
    ```
-   $ SHA=$(grep -oE 'commit [0-9a-f]{40}' NOTICE | head -1 | awk '{print $2}')
-   $ UP=$(mktemp -d) && git init -q "$UP" \
-       && git -C "$UP" remote add origin https://github.com/mwojtyczka/databricks-dbt-factory \
-       && git -C "$UP" fetch -q --depth 1 origin "$SHA" && git -C "$UP" checkout -q FETCH_HEAD
-   $ EXCL="-x main.py -x __pycache__"
-   $ diff -r $EXCL "$UP/src/databricks_dbt_factory" src/databricks_dbt_factory   # example vs upstream
-   $ diff -r -x __pycache__ src/databricks_dbt_factory \
-       "../templates/dbt-factory/template/{{.project_name}}/src/databricks_dbt_factory"  # example vs template
-   $ T="../templates/dbt-factory/template/{{.project_name}}/tests"
-   $ (cd "$UP/tests" && find . -type f -not -path '*/__pycache__/*' -not -path './integration/*' \
-       -not -name 'test_app*.py') | while read -r f; do \
-       cmp "$UP/tests/$f" "tests/$f"; cmp "$UP/tests/$f" "$T/$f"; done   # the vendored unit tests
+   $ uv run --no-project --with pyyaml python -c '
+   import os, subprocess, sys, yaml
+   job = yaml.safe_load(open(".github/workflows/dbt-factory-vendor-sync.yml"))["jobs"]["byte-identical"]
+   script = next(step["run"] for step in job["steps"] if "run" in step)
+   sys.exit(subprocess.run(["bash", "-euo", "pipefail", "-c", script], env={**os.environ, **job["env"]}).returncode)'
    ```
 
-   No output means success. Also confirm both `NOTICE` files cite the same commit and version.
+   It ends with `OK: ...` on success, and otherwise prints the same `::error::` lines as CI.
 2. **`make test`** — offline unit tests; catches API changes that break `resources/__init__.py` or
    the generated tasks (`expected_tasks.json`).
 3. **Scaffolding check** — run `databricks bundle init` for both `use_serverless` values (see

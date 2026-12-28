@@ -115,8 +115,8 @@ deploy`), and after any later change **redeploy** for the new size to take effec
 the running job until you redeploy.
 
 The runtime dbt-databricks version is not a knob: a job cluster has no serverless base environment,
-so at deploy time `resources/__init__.py` installs the exact `dbt-databricks` from your `.venv` (the
-version that generated the manifest) on the cluster as a task library. `pyproject.toml` is the
+so at deploy time `resources/__init__.py` installs the exact `dbt-databricks` and `dbt-core` from your
+`.venv` (the versions that generated the manifest) on the cluster as task libraries. `pyproject.toml` is the
 single source of truth: change the version there, re-run `make setup`, and the next deploy uses
 it — so what runs in Databricks matches what you tested with.
 {{- else -}}
@@ -126,8 +126,8 @@ behavior. The dbt target, warehouse, catalog, and schema live in `dbt_profiles/p
 are selected per bundle target via `--target ${bundle.target}`.
 
 The runtime dbt-databricks version is not a knob: at deploy time `resources/__init__.py` pins the
-serverless environment to the exact `dbt-databricks` installed in your `.venv` (the version that
-generated the manifest), shipped as a `dbt_serverless_env.yaml` [base environment](https://docs.databricks.com/aws/en/compute/serverless/dependencies)
+serverless environment to the exact `dbt-databricks` and `dbt-core` installed in your `.venv` (the
+versions that generated the manifest), shipped as a `dbt_serverless_env.yaml` [base environment](https://docs.databricks.com/aws/en/compute/serverless/dependencies)
 the bundle generates and syncs each deploy. `pyproject.toml` is the single source of truth: change
 the version there, re-run `make setup`, and the next deploy uses it — so what runs in Databricks
 matches what you tested with.

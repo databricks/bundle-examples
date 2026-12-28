@@ -70,7 +70,7 @@ SPLIT_BY_TAGS = []
 
 {{ if eq .use_serverless "yes" -}}
 # Serverless base-environment file, generated at deploy time from the pinned
-# dbt-databricks version and synced with the bundle. The generated job points its
+# dbt-databricks and dbt-core versions and synced with the bundle. The generated job points its
 # serverless environment at this file (see _job) so Databricks pre-builds the
 # environment once instead of installing dbt on every task. `${workspace.file_path}`
 # is substituted by the CLI at deploy time to the bundle's synced files root.
@@ -132,34 +132,39 @@ def _build_partitions(target: str) -> list[JobPartition]:
 
 
 def _add_dbt_library(tasks: list[dict]) -> list[dict]:
-    """Adds dbt-databricks to the libraries of every task, and returns the tasks."""
-    # A job cluster does not get the serverless base environment, so dbt-databricks must be
+    """Adds the pinned dbt-databricks and dbt-core to the libraries of every task, and returns the tasks."""
+    # A job cluster does not get the serverless base environment, so dbt must be
     # installed on the cluster. Listing it as a library on every task installs it once on the
     # shared job cluster (idempotent) and guarantees it is present no matter which task the
     # scheduler starts first.
-    library = {"pypi": {"package": _dbt_databricks_dependency()}}
+    libraries = [{"pypi": {"package": dependency}} for dependency in _dbt_dependencies()]
     for task in tasks:
-        task["libraries"] = [library]
+        task["libraries"] = list(libraries)
     return tasks
 {{- else}}
     return _build_factory(target).create_partitions(read_dbt_manifest(MANIFEST_PATH), SPLIT_BY_TAGS)
 {{- end}}
 
 
-def _dbt_databricks_dependency() -> str:
-    """Pin the runtime to the exact dbt-databricks installed in this bundle's venv — the same
-    version used to generate the manifest (`make manifest`) and to develop locally. pyproject.toml
+def _dbt_dependencies() -> list[str]:
+    """Pin the runtime to the exact dbt-databricks and dbt-core installed in this bundle's venv — the same
+    versions used to generate the manifest (`make manifest`) and to develop locally. pyproject.toml
     is therefore the single source of truth for the dbt version, and the version that runs in
     Databricks is guaranteed to match the one you tested with (no separate range that can drift).
+    dbt-core is pinned as well because the runner reuses the pre-built target/partial_parse.msgpack
+    only when it was written by the same dbt-core version; otherwise every task re-parses the project.
     Local or dev builds (e.g. `1.9.0+custom`) are rejected: pip cannot resolve them from PyPI
     when Databricks builds the {{if eq .use_serverless "no"}}task library{{else}}serverless environment{{end}}, which would fail every task at runtime.
     """
+    return [_pinned_dependency(name) for name in ("dbt-databricks", "dbt-core")]
+
+
+def _pinned_dependency(name: str) -> str:
+    """`name==<version installed in the bundle venv>`, rejecting versions PyPI cannot serve."""
     try:
-        installed = version("dbt-databricks")
+        installed = version(name)
     except PackageNotFoundError as exc:
-        raise RuntimeError(
-            "dbt-databricks is not installed in the bundle venv — run `make setup` before deploying."
-        ) from exc
+        raise RuntimeError(f"{name} is not installed in the bundle venv — run `make setup` before deploying.") from exc
 
     from packaging.version import InvalidVersion, Version
 
@@ -169,24 +174,24 @@ def _dbt_databricks_dependency() -> str:
         parsed = None
     if parsed is None or parsed.local or parsed.is_devrelease:
         raise RuntimeError(
-            f"The installed dbt-databricks version ({installed}) is not a plain PyPI release, so the "
+            f"The installed {name} version ({installed}) is not a plain PyPI release, so the "
             "{{if eq .use_serverless "no"}}cluster cannot install it{{else}}serverless environment cannot install it{{end}}. Set a released version in pyproject.toml and "
             "re-run `make setup` before deploying."
         )
-    return f"dbt-databricks=={installed}"
+    return f"{name}=={installed}"
 
 
 {{ if eq .use_serverless "yes" -}}
 def _serverless_environment_spec() -> dict:
     """Contents of the base-environment file: the environment version plus the pinned
-    dbt-databricks dependency.
+    dbt-databricks and dbt-core dependencies.
 
-    Only dbt-databricks is listed. The runner notebook (notebook/run_dbt_command.py) also imports
+    Only dbt-databricks and dbt-core are listed. The runner notebook (notebook/run_dbt_command.py) also imports
     databricks-sdk, but that is a transitive dependency of dbt-databricks, so pinning
     dbt-databricks pulls it into the serverless environment automatically — no separate entry
     needed. If you ever build a task environment without dbt-databricks, add databricks-sdk here
     too, or the runner fails at import."""
-    return {"environment_version": "4", "dependencies": [_dbt_databricks_dependency()]}
+    return {"environment_version": "4", "dependencies": _dbt_dependencies()}
 
 
 def _write_serverless_environment_file() -> None:
@@ -272,7 +277,7 @@ def _job(name: str, tasks: list[dict], without: frozenset[str] = frozenset()) ->
             {
                 "environment_key": ENVIRONMENT_KEY,
                 # Pre-built base env (synced with the bundle), not inline deps —
-                # the two are mutually exclusive; the file pins dbt-databricks.
+                # the two are mutually exclusive; the file pins dbt-databricks and dbt-core.
                 "spec": {"base_environment": SERVERLESS_ENV_PATH},
             }
         ],

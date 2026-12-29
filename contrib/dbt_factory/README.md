@@ -77,7 +77,7 @@ dbt_factory/
 ├── resources/__init__.py       # PyDABs glue: manifest -> generated job (the only integration code)
 ├── src/
 │   ├── models/                 # your dbt models (example: orders_raw, orders_daily)
-│   └── databricks_dbt_factory/ # vendored factory library (trimmed; see NOTICE)
+│   └── databricks_dbt_factory/ # vendored factory library (verbatim upstream; see NOTICE)
 ├── target/manifest.json        # committed dbt manifest, read at deploy time (regenerate with `make manifest`)
 ├── tests/                      # tests for the vendored factory + the PyDABs integration
 ├── pyproject.toml              # dependencies (installed into .venv via `uv sync`)
@@ -146,6 +146,9 @@ in `dev` mode prefixes resources with `[dev your_name]` and pauses the daily sch
 
 ## Configuring the generated job
 
+The template exposes the factory's most performant default options; it does not surface every
+option of the upstream CLI. This keeps the generated project simple and predictable.
+
 A few knobs are exposed as constants at the top of `resources/__init__.py`:
 
 * `BUNDLE_TESTS` — when `True`, single-model tests are bundled into one `dbt test` task per
@@ -170,10 +173,12 @@ and selected per bundle target via `--target ${bundle.target}`.
 ### dbt version and the serverless environment
 
 You don't set the runtime dbt version by hand. At deploy time `resources/__init__.py` pins the
-serverless environment to the **exact `dbt-databricks` version installed in the bundle's `.venv`** —
-the same version you use locally to generate the manifest and develop with. `pyproject.toml` is the
+serverless environment to the **exact `dbt-databricks` and `dbt-core` versions installed in the bundle's `.venv`** —
+the same versions you use locally to generate the manifest and develop with. `pyproject.toml` is the
 single source of truth: change the version there, re-run `make setup`, and the next deploy uses it.
-This guarantees the version running in Databricks matches the one you tested with.
+This guarantees the version running in Databricks matches the one you tested with. Pinning dbt-core
+also lets every task reuse the pre-built `target/partial_parse.msgpack`, which the runner accepts only
+from the same dbt-core version, instead of re-parsing the project.
 
 The version is shipped as a small `dbt_serverless_env.yaml` [base environment](https://docs.databricks.com/aws/en/compute/serverless/dependencies)
 that the bundle generates and syncs on every deploy (git-ignored), so Databricks pre-builds the

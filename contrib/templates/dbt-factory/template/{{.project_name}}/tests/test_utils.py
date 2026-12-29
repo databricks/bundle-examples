@@ -1,94 +1,171 @@
+import pytest
+
 from databricks_dbt_factory.utils import (
     MAX_TASK_KEY_LENGTH,
     build_task_key_maps,
     bundled_test_key,
     generate_task_key,
+    read_dbt_manifest,
 )
 
 
-def test_resource_keys_use_name_and_type_suffix():
+def test_generate_task_key_readable_per_type():
     assert generate_task_key("model.shop.orders") == "orders_model"
     assert generate_task_key("seed.shop.countries") == "countries_seed"
     assert generate_task_key("snapshot.shop.orders_snap") == "orders_snap_snapshot"
-
-
-def test_versioned_model_keeps_version():
-    assert generate_task_key("model.shop.dim_customers.v2") == "dim_customers_v2_model"
-
-
-def test_test_key_drops_package_and_hash():
-    assert generate_task_key("test.shop.unique_orders_id.9a1b2c3d4e") == "unique_orders_id_test"
-    # singular test (no trailing hash segment)
-    assert generate_task_key("test.shop.assert_positive_amount") == "assert_positive_amount_test"
-
-
-def test_source_key():
+    assert generate_task_key("test.shop.unique_orders_id.9a1") == "unique_orders_id_test"
     assert generate_task_key("source.shop.raw.customers") == "raw_customers_test"
+
+
+def test_generate_task_key_keeps_model_version():
+    assert generate_task_key("model.shop.dim.v2") == "dim_v2_model"
+
+
+def test_build_task_key_maps_disambiguates_collisions():
+    # Same model name in two packages -> keys must differ.
+    task_keys, _ = build_task_key_maps(["model.a.orders", "model.b.orders"])
+    assert task_keys["model.a.orders"] != task_keys["model.b.orders"]
+    assert set(task_keys.values()) == {"a_orders_model", "b_orders_model"}
+
+
+def test_build_task_key_maps_unique_names_stay_plain():
+    task_keys, _ = build_task_key_maps(["model.a.orders", "model.a.customers"])
+    assert task_keys == {"model.a.orders": "orders_model", "model.a.customers": "customers_model"}
 
 
 def test_bundled_test_key():
     assert bundled_test_key("model.shop.orders") == "orders_test"
-    assert bundled_test_key("seed.shop.countries") == "countries_test"
     assert bundled_test_key("source.shop.raw.customers") == "raw_customers_test"
 
 
-def test_long_test_key_is_truncated_and_hash_disambiguated():
-    long_name = "accepted_values_" + "x" * 200
-    key = generate_task_key(f"test.shop.{long_name}.9a1b2c3d4e")
-    assert len(key) <= MAX_TASK_KEY_LENGTH
-    assert key.endswith("_9a1b2c3d4e_test")  # hash re-added so truncated names stay unique
+def test_generate_task_key_truncates_over_long_test_name():
+    long_name = "x" * 200
+    key = generate_task_key(f"test.shop.{long_name}.9a1b2c")
+    assert len(key) == 100
+    assert key.endswith("_test")
+    assert "9a1b2c" in key
 
 
-def test_key_maps_keep_plain_keys_when_unique():
-    task_keys, bundled = build_task_key_maps(["model.shop.orders", "test.shop.unique_orders_id.9a1b2c3d4e"])
-    assert task_keys == {
-        "model.shop.orders": "orders_model",
-        "test.shop.unique_orders_id.9a1b2c3d4e": "unique_orders_id_test",
-    }
-    assert bundled == {}
+def test_generate_task_key_normal_test_name_not_truncated():
+    assert generate_task_key("test.shop.unique_orders_id.9a1") == "unique_orders_id_test"
 
 
-def test_key_maps_disambiguate_same_named_tests_with_dbt_hash():
-    # The same custom test name on two models: dbt keeps them apart only via the unique_id hash.
-    task_keys, _ = build_task_key_maps(["test.shop.dup_check.6ea6b2ac82", "test.shop.dup_check.a9ab3a6e12"])
-    assert task_keys["test.shop.dup_check.6ea6b2ac82"] == "dup_check_6ea6b2ac82_test"
-    assert task_keys["test.shop.dup_check.a9ab3a6e12"] == "dup_check_a9ab3a6e12_test"
+def test_build_task_key_maps_disambiguates_tests_via_hash():
+    task_keys, _ = build_task_key_maps(["test.a.dup_check.9a1", "test.b.dup_check.7f2"])
+    assert task_keys["test.a.dup_check.9a1"] != task_keys["test.b.dup_check.7f2"]
+    assert task_keys["test.a.dup_check.9a1"] == "dup_check_9a1_test"
+    assert task_keys["test.b.dup_check.7f2"] == "dup_check_7f2_test"
 
 
-def test_key_maps_disambiguate_singular_vs_custom_named_test():
-    # A singular test file and a custom-named generic test can share a name; the singular test
-    # has no hash, so it gets the package folded in instead.
-    task_keys, _ = build_task_key_maps(["test.shop.raw_customers", "test.shop.raw_customers.e58cc24de2"])
-    assert task_keys["test.shop.raw_customers"] == "shop_raw_customers_test"
-    assert task_keys["test.shop.raw_customers.e58cc24de2"] == "raw_customers_e58cc24de2_test"
+def test_build_task_key_maps_keys_do_not_depend_on_input_order():
+    # A numeric counter handed out in iteration order makes which node keeps the readable key
+    # depend on manifest order, so adding an unrelated model can silently repoint a task key (and
+    # with it, run history and task-level alerts) at a different model. Keys must be a function of
+    # the node id alone.
+    ids = ["model.pkg.a_b", "model.pkg.a.b"]
+    forward, _ = build_task_key_maps(ids)
+    reverse, _ = build_task_key_maps(list(reversed(ids)))
+
+    assert forward == reverse
+    assert len(set(forward.values())) == 2
 
 
-def test_key_maps_disambiguate_cross_package_models_with_package_name():
-    task_keys, _ = build_task_key_maps(["model.shop.a", "model.subpkg.a", "model.shop.b"])
-    assert task_keys["model.shop.a"] == "shop_a_model"
-    assert task_keys["model.subpkg.a"] == "subpkg_a_model"
-    assert task_keys["model.shop.b"] == "b_model"
+def test_build_task_key_maps_key_is_stable_when_unrelated_node_added():
+    ids = ["model.pkg.a_b", "model.pkg.a.b"]
+    before, _ = build_task_key_maps(ids)
+    after, _ = build_task_key_maps(ids + ["model.pkg.unrelated"])
+
+    for uid in ids:
+        assert before[uid] == after[uid]
 
 
-def test_key_maps_disambiguate_bundled_test_key_against_task_keys():
-    # Bundled mode: model `orders` claims the bundled key `orders_test`, and so does a singular
-    # test named `orders`. Every returned key must still be unique.
-    task_keys, bundled = build_task_key_maps(
-        ["model.shop.orders", "test.shop.orders"],
-        bundled_test_ids=["model.shop.orders"],
-    )
-    all_keys = list(task_keys.values()) + list(bundled.values())
-    assert len(all_keys) == len(set(all_keys))
-    assert task_keys["model.shop.orders"] == "orders_model"
-    assert task_keys["test.shop.orders"] == "shop_orders_test_2"
-    assert bundled["model.shop.orders"] == "shop_orders_test"
+def test_build_task_key_maps_numeric_suffix_when_disambiguated_key_collides():
+    # `model.a.orders`'s plain key `orders_model` collides with `model.pkg.orders`, so it takes the
+    # package-prefixed `a_orders_model` — which in turn collides with `model.pkg.a_orders`'s plain
+    # key. The final guard appends `_2` to keep every key unique.
+    task_keys, _ = build_task_key_maps(["model.pkg.a_orders", "model.a.orders", "model.c.orders"])
+    assert task_keys["model.pkg.a_orders"] == "a_orders_model"
+    assert task_keys["model.a.orders"] == "a_orders_model_2"
+    assert task_keys["model.c.orders"] == "c_orders_model"
+    assert len(set(task_keys.values())) == 3
 
 
-def test_key_maps_disambiguated_long_test_keys_keep_hash_within_limit():
-    long_name = "accepted_values_" + "y" * 200
-    ids = [f"test.shop.{long_name}.6ea6b2ac82", f"test.shop.{long_name}.a9ab3a6e12"]
-    task_keys, _ = build_task_key_maps(ids)
-    assert len(set(task_keys.values())) == 2
-    for uid, key in task_keys.items():
-        assert len(key) <= MAX_TASK_KEY_LENGTH
-        assert key.endswith(f"_{uid.split('.')[3]}_test")
+def test_generate_task_key_rejects_malformed_id_missing_name():
+    with pytest.raises(ValueError):
+        generate_task_key("model.pkg")
+
+
+def test_generate_task_key_rejects_source_id_missing_table():
+    with pytest.raises(ValueError):
+        generate_task_key("source.pkg.raw")
+
+
+def test_build_task_key_maps_disambiguates_bundled_test_collisions():
+    _, bundled_test_keys = build_task_key_maps([], bundled_test_ids=["model.a.orders", "model.b.orders"])
+    assert bundled_test_keys["model.a.orders"] != bundled_test_keys["model.b.orders"]
+    assert set(bundled_test_keys.values()) == {"a_orders_test", "b_orders_test"}
+
+
+def test_build_task_key_maps_non_colliding_bundled_test_stays_plain():
+    _, bundled_test_keys = build_task_key_maps([], bundled_test_ids=["model.shop.orders"])
+    assert bundled_test_keys == {"model.shop.orders": "orders_test"}
+
+
+def test_build_task_key_maps_bounds_over_long_model_keys():
+    # Model/seed/snapshot keys were previously unbounded; a very long model name must now be
+    # truncated to the limit and stay distinct from a near-identical over-long sibling.
+    long_a = "model.shop." + "a" * 130
+    long_b = "model.shop." + "a" * 129 + "b"
+    task_keys, _ = build_task_key_maps([long_a, long_b])
+    assert len(task_keys[long_a]) <= MAX_TASK_KEY_LENGTH
+    assert len(task_keys[long_b]) <= MAX_TASK_KEY_LENGTH
+    assert task_keys[long_a] != task_keys[long_b]
+
+
+def test_build_task_key_maps_bounds_over_long_collision_fallback():
+    # Two same-named models in different packages collide; the disambiguated fallback is itself
+    # over-long, so it must be bounded while remaining unique.
+    model_a = "model." + "p" * 60 + "." + "m" * 60
+    model_b = "model." + "q" * 60 + "." + "m" * 60
+    task_keys, _ = build_task_key_maps([model_a, model_b])
+    assert len(task_keys[model_a]) <= MAX_TASK_KEY_LENGTH
+    assert len(task_keys[model_b]) <= MAX_TASK_KEY_LENGTH
+    assert task_keys[model_a] != task_keys[model_b]
+
+
+def test_build_task_key_maps_bounds_over_long_bundled_key():
+    long_model = "model.shop." + "z" * 130
+    task_keys, bundled_test_keys = build_task_key_maps([long_model], bundled_test_ids=[long_model])
+    assert len(task_keys[long_model]) <= MAX_TASK_KEY_LENGTH
+    assert len(bundled_test_keys[long_model]) <= MAX_TASK_KEY_LENGTH
+    assert task_keys[long_model] != bundled_test_keys[long_model]
+
+
+def test_read_dbt_manifest_roundtrip(tmp_path):
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text('{"nodes": {}}', encoding="utf-8")
+    assert read_dbt_manifest(str(manifest_path)) == {"nodes": {}}
+
+
+def test_read_dbt_manifest_missing_file_raises():
+    with pytest.raises(FileNotFoundError):
+        read_dbt_manifest("/no/such/manifest.json")
+
+
+def test_read_dbt_manifest_invalid_json_raises(tmp_path):
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(ValueError):
+        read_dbt_manifest(str(manifest_path))
+
+
+@pytest.mark.parametrize("payload", ["[]", '"just a string"', "7", "null"], ids=["list", "string", "int", "null"])
+def test_read_dbt_manifest_rejects_non_object_json(tmp_path, payload):
+    # Valid JSON that is not an object parses fine here, then `manifest.get('nodes', {})` in the
+    # factory raises AttributeError, which `main`'s `except (ValueError, FileNotFoundError)` does not
+    # catch — the CLI aborts with a traceback for a malformed *input file*. Reject it as a
+    # user-fixable ValueError, like a parse error.
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(payload, encoding="utf-8")
+    with pytest.raises(ValueError):
+        read_dbt_manifest(str(manifest_path))

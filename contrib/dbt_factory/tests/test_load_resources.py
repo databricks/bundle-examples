@@ -73,11 +73,11 @@ def test_generated_tasks_are_serverless_notebook_tasks():
         assert "--target dev" in notebook_task["base_parameters"]["dbt_commands"]
 
 
-def test_environment_pins_installed_dbt_databricks():
-    # Single source of truth: the serverless env pins dbt-databricks to the exact
-    # version installed in the bundle venv (the one used to generate the manifest).
+def test_environment_pins_installed_dbt_versions():
+    # Single source of truth: the serverless env pins dbt-databricks and dbt-core to the exact
+    # versions installed in the bundle venv (the one used to generate the manifest).
     spec = resources._serverless_environment_spec()
-    assert spec["dependencies"] == [f"dbt-databricks=={version('dbt-databricks')}"]
+    assert spec["dependencies"] == [f"dbt-databricks=={version('dbt-databricks')}", f"dbt-core=={version('dbt-core')}"]
 
     # The generated job points its serverless environment at the synced env file.
     for job in _jobs_running_dbt(resources.build_jobs("dev")):
@@ -92,12 +92,14 @@ def test_load_resources_registers_the_job():
             assert job.environments[0].environment_key == resources.ENVIRONMENT_KEY
 
         # load_resources writes the base-environment file to the bundle root for
-        # the bundle to sync; it pins dbt-databricks to the installed version.
+        # the bundle to sync; it pins dbt-databricks and dbt-core to the installed versions.
         env_file = PROJECT_ROOT / resources.SERVERLESS_ENV_FILE
         assert env_file.exists()
         content = yaml.safe_load(env_file.read_text())
-        pin = f"dbt-databricks=={version('dbt-databricks')}"
-        assert content["dependencies"] == [pin]
+        assert content["dependencies"] == [
+            f"dbt-databricks=={version('dbt-databricks')}",
+            f"dbt-core=={version('dbt-core')}",
+        ]
     finally:
         (PROJECT_ROOT / resources.SERVERLESS_ENV_FILE).unlink(missing_ok=True)
 
@@ -260,7 +262,7 @@ def test_dependency_pin_rejects_non_pypi_versions(monkeypatch):
     for installed in ("1.9.0+custom", "1.13.0.dev0", "not-a-version"):
         monkeypatch.setattr(resources, "version", lambda name, v=installed: v)
         with pytest.raises(RuntimeError, match="PyPI"):
-            resources._dbt_databricks_dependency()
+            resources._dbt_dependencies()
 
 
 def test_environment_file_write_is_idempotent():
@@ -274,8 +276,10 @@ def test_environment_file_write_is_idempotent():
 
         env_file.write_text("stale: true\n")
         resources._write_serverless_environment_file()
-        pin = f"dbt-databricks=={version('dbt-databricks')}"
-        assert yaml.safe_load(env_file.read_text())["dependencies"] == [pin]
+        assert yaml.safe_load(env_file.read_text())["dependencies"] == [
+            f"dbt-databricks=={version('dbt-databricks')}",
+            f"dbt-core=={version('dbt-core')}",
+        ]
     finally:
         if env_file.exists():
             env_file.chmod(0o644)

@@ -5,7 +5,6 @@ from collections.abc import Sequence
 from databricks_dbt_factory.dbt_task import DbtTask, DbtTaskOptions
 from databricks_dbt_factory.utils import DYNAMIC_VALUE_REFERENCE
 
-
 _RESERVED_DBT_SELECTION_OPTIONS = frozenset(
     {
         "--select",

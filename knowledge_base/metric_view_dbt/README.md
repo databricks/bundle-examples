@@ -46,7 +46,7 @@ ORDER BY check_in_month;
 
 * Databricks workspace with Unity Catalog enabled
 * A SQL warehouse on a runtime that supports Unity Catalog metric views
-* Databricks CLI installed and configured
+* Databricks CLI 1.13.0 or later, installed and configured. The bundle uses the direct deployment engine for deploy-triggered job runs.
 
 ### Setup
 
@@ -60,25 +60,21 @@ Deploy to dev:
 databricks bundle deploy --target dev
 ```
 
-```bash
-databricks bundle run metric_view_dbt_job --target dev
-```
-
 Deploy to production:
 
 ```bash
 databricks bundle deploy --target prod
 ```
 
-```bash
-databricks bundle run metric_view_dbt_job --target prod
-```
+Each deployment runs `dbt deps` and `dbt run` through an `on_bundle_deploy` job run to apply the metric view definition. Deployment waits for the job to succeed and fails if it fails, including in development mode. No separate `bundle run` command is needed.
+
+If this target was previously deployed with Terraform, deploy once more after state migration to apply the metric view through the deploy-triggered job run.
 
 The metric view will be created at `<catalog>.<your_username>.bookings_kpis` (dev) or `<catalog>.prod.bookings_kpis` (prod).
 
 ### Notes
 
-- The job has a daily `periodic` trigger so `dbt run` re-applies the view definition in production. [Development-mode](https://docs.databricks.com/dev-tools/bundles/deployment-modes.html) pauses the trigger automatically, so it only fires after `bundle deploy --target prod`.
+- The view definition is applied on deployment. Queries read the current source data without a daily job to reapply that definition.
 - Requires `dbt-databricks >= 1.12.0` (the version that introduced the `metric_view` materialization). The job pins this in its task environment.
 - The model file is `.sql` even though its body is YAML — dbt model files must use `.sql`. dbt-databricks wraps the body in `CREATE OR REPLACE VIEW … LANGUAGE YAML AS $$ … $$` at run time.
 - Set `source:` in the YAML body to any UC table you read from. For production, replace `samples.wanderbricks.bookings` with a table from your own pipeline.

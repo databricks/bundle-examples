@@ -3,8 +3,8 @@
 A Declarative Automation Bundle demonstrating semantic product search using
 [Databricks AI Search](https://docs.databricks.com/aws/en/ai-search/ai-search) (formerly
 Vector Search).
-It automates the full setup — the Unity Catalog schema, the AI Search endpoint and
-index, and the jobs that load and query the catalog — so a single `databricks bundle deploy`
+It automates the full setup: the Unity Catalog schema, the AI Search endpoint and
+index, and loading the product catalog. A single `databricks bundle deploy`
 gives you a working semantic-search example to explore and adapt.
 
 ## How it works
@@ -52,7 +52,7 @@ are still declared as `vector_search_endpoints` and `vector_search_indexes`.
 ## Prerequisites
 
 - Databricks workspace with Unity Catalog enabled
-- Databricks CLI version 1.1.0 or above
+- Databricks CLI version 1.13.0 or above (the bundle uses the direct deployment engine)
 - An existing Unity Catalog catalog (default: `main`)
 
 ## Usage
@@ -64,7 +64,8 @@ are still declared as `vector_search_endpoints` and `vector_search_indexes`.
 
 2. Configure `databricks.yml`. Set the workspace host and any variable overrides.
 
-3. Deploy the bundle. This creates the schema, endpoint, index, jobs, and syncs `data/products.json`.
+3. Deploy the bundle. This creates the schema, endpoint, index, and jobs, syncs
+   `data/products.json`, and runs `product_discovery_setup` to embed and upsert the catalog.
    ```bash
    databricks bundle deploy
    ```
@@ -73,14 +74,12 @@ are still declared as `vector_search_endpoints` and `vector_search_indexes`.
    you — and several people can deploy into the same workspace without colliding. Use
    `databricks bundle deploy --target prod` for the shared production copy.
 
+   The `job_runs` resource runs setup on every deployment, including in development mode.
+   The CLI waits for setup to succeed and fails deployment if the setup job fails.
+
    > AI Search endpoint creation takes a few minutes to reach ONLINE status.
 
-4. Load the catalog by running the bundle. This embeds all product descriptions and upserts them into the index.
-   ```bash
-   databricks bundle run product_discovery_setup
-   ```
-
-5. Pass any natural-language query to search.
+4. Pass any natural-language query to search.
    ```bash
    databricks bundle run product_discovery_query --params "query=footwear for slippery wet trails"
    ```
@@ -88,7 +87,7 @@ are still declared as `vector_search_endpoints` and `vector_search_indexes`.
    The job returns the ranked results as JSON — view them with
    `databricks jobs get-run-output <run-id>` or on the run page.
 
-6. Or open `src/02_query_demo.py` in your workspace to run queries interactively.
+5. Or open `src/02_query_demo.py` in your workspace to run queries interactively.
 
 ## Configuration
 
@@ -134,14 +133,15 @@ the pre-computed embedding produced by `01_upsert_products.py`.
 
 ## Updating the product catalog
 
-Edit `data/products.json`, then re-deploy and re-run setup:
+Edit `data/products.json`, then redeploy:
 
 ```bash
 databricks bundle deploy
-databricks bundle run product_discovery_setup
 ```
 
-Upserts are idempotent on `product_id` — existing records are updated, new records added.
+Every deployment re-embeds and upserts the bundled catalog. Upserts are idempotent on
+`product_id`: existing records are updated and new records are added. Products removed
+from the JSON file remain in the index; upserts do not delete them.
 
 ## Variant: Delta Sync index
 
@@ -150,7 +150,7 @@ records enter the index via `upsert_data`. If you already have a pipeline writin
 Delta table, a **Delta Sync** index is often simpler — you point the index at the source
 table and it keeps itself up to date. Replace `index_type: DIRECT_ACCESS` and
 `direct_access_index_spec` with `index_type: DELTA_SYNC` and `delta_sync_index_spec` in
-`resources/vector-search-index.yml`, and remove the upsert job.
+`resources/vector-search-index.yml`, and remove the upsert job and its `job_runs` resource.
 
 ## Resources
 

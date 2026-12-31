@@ -30,3 +30,11 @@ resources:
             notebook_path: ../src/01_upsert_products.py
 
       max_concurrent_runs: 1
+
+  # Load the bundled product catalog on every deployment.
+  job_runs:
+    product_discovery_setup:
+      job_id: ${resources.jobs.product_discovery_setup.id}
+      lifecycle:
+        triggers:
+          - on_bundle_deploy: true

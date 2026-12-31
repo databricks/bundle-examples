@@ -4,13 +4,6 @@ resources:
       name: metric_view_dbt_job
       description: Materializes the `bookings_kpis` Unity Catalog metric view via dbt-databricks.
 
-      trigger:
-        # Re-apply the view definition daily. Dev-mode deploys pause this trigger;
-        # in prod the job runs once per day. See https://docs.databricks.com/api/workspace/jobs/create#trigger
-        periodic:
-          interval: 1
-          unit: DAYS
-
       tasks:
         - task_key: dbt
           environment_key: default
@@ -32,3 +25,11 @@ resources:
               # The metric_view materialization landed in dbt-databricks 1.12.0
               # (https://github.com/databricks/dbt-databricks/pull/1285).
               - dbt-databricks>=1.12.0,<2.0.0
+
+  # Apply the metric view definition on every bundle deploy.
+  job_runs:
+    create_metric_view:
+      job_id: ${resources.jobs.metric_view_dbt_job.id}
+      lifecycle:
+        triggers:
+          - on_bundle_deploy: true

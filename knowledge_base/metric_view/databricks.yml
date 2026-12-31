@@ -10,6 +10,8 @@
 
 bundle:
   name: metric_view
+  databricks_cli_version: ">= 1.13.0"
+  engine: direct
 
 include:
   - resources/*.yml

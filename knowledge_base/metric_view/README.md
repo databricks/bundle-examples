@@ -47,7 +47,7 @@ ORDER BY check_in_month;
 
 * Databricks workspace with Unity Catalog enabled
 * A SQL warehouse on a runtime that supports Unity Catalog metric views
-* Databricks CLI installed and configured
+* Databricks CLI 1.13.0 or later, installed and configured. The bundle uses the direct deployment engine for deploy-triggered job runs.
 
 ### Setup
 
@@ -62,25 +62,21 @@ Deploy to dev:
 databricks bundle deploy --target dev
 ```
 
-```bash
-databricks bundle run bookings_kpis_metric_view --target dev
-```
-
 Deploy to production:
 
 ```bash
 databricks bundle deploy --target prod
 ```
 
-```bash
-databricks bundle run bookings_kpis_metric_view --target prod
-```
+Each deployment creates or replaces the metric view through an `on_bundle_deploy` job run. Deployment waits for the job to succeed and fails if it fails, including in development mode. No separate `bundle run` command is needed.
+
+If this target was previously deployed with Terraform, deploy once more after state migration to apply the metric view through the deploy-triggered job run.
 
 The metric view will be created at `<catalog>.<your_username>.bookings_kpis` (dev) or `<catalog>.prod.bookings_kpis` (prod).
 
 ### Notes
 
-- The job has a daily `periodic` trigger so the view definition is re-applied in production. [Development-mode](https://docs.databricks.com/dev-tools/bundles/deployment-modes.html) pauses the trigger automatically, so it only fires after `bundle deploy --target prod`.
+- The view definition is applied on deployment. Queries read the current source data without a daily job to reapply that definition.
 - Set `source:` in the YAML body to any UC table you read from. The sample `samples.wanderbricks.bookings` is convenient for getting started. For production, use a table from your own pipeline.
 
 ## Learn more

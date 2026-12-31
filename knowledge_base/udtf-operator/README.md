@@ -94,6 +94,8 @@ databricks bundle deploy --target prod --profile PROFILE
 
 Every deployment runs `resources.job_runs.register_udtf`, which invokes `register_udtf_job`. The CLI waits for the registration job to succeed and fails deployment if the job fails. No schedule or separate `bundle run` command is needed, including in development mode.
 
+If this target was previously deployed with Terraform, deploy once more after state migration to register the UDTF through the deploy-triggered job run.
+
 The registration job creates the schema if needed, then creates or replaces `main.your_username.k_means` (dev) or `main.prod.k_means` (prod) with the default variables. Configure distinct schemas for separate deployments to avoid replacing the same function.
 
 ### Unregistering and Cleanup

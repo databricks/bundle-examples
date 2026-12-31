@@ -25,6 +25,7 @@ resources:
         - environment_key: default
           spec:
             environment_version: "4"
+  # Run the registration job on every bundle deploy.
   job_runs:
     register_udtf:
       job_id: ${resources.jobs.register_udtf_job.id}

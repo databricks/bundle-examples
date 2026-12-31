@@ -23,9 +23,16 @@ class SklearnKMeans:
             self.k = max(1, int(k))
 
         row_dict = row.asDict(recursive=False)
-        self.rows.append(row_dict)
+        for column in [self.id_col, *self.feature_cols]:
+            if column not in row_dict:
+                raise ValueError(f"column {column!r} not in input")
+            if row_dict[column] is None:
+                raise ValueError(
+                    f"column {column!r} contains NULL; filter or impute it before clustering"
+                )
 
-        feats = [float(row_dict.get(c) or 0.0) for c in self.feature_cols]
+        feats = [float(row_dict[c]) for c in self.feature_cols]
+        self.rows.append(row_dict)
         self.features.append(feats)
 
     def terminate(self):
@@ -47,14 +54,22 @@ class SklearnKMeans:
             yield str(row_dict[self.id_col]), int(label)
 
 
+def _quote_identifier(identifier: str) -> str:
+    """Quote a Unity Catalog identifier, including embedded backticks."""
+    return "`" + identifier.replace("`", "``") + "`"
+
+
 def register(catalog: str, schema: str, name: str = "k_means"):
     """Register k_means UDTF in Unity Catalog"""
     spark = SparkSession.builder.getOrCreate()
     source = inspect.getsource(SklearnKMeans)
+    schema_name = f"{_quote_identifier(catalog)}.{_quote_identifier(schema)}"
+    function_name = f"{schema_name}.{_quote_identifier(name)}"
+    spark.sql(f"CREATE SCHEMA IF NOT EXISTS {schema_name}")
 
     # Use SQL CREATE FUNCTION since the Python API for registering UDTFs is still experimental
     spark.sql(f"""
-        CREATE OR REPLACE FUNCTION {catalog}.{schema}.{name}(
+        CREATE OR REPLACE FUNCTION {function_name}(
             input_data TABLE,
             id_column STRING,
             columns ARRAY<STRING>,
@@ -68,4 +83,14 @@ def register(catalog: str, schema: str, name: str = "k_means"):
         $$
     """)
 
+    return f"{catalog}.{schema}.{name}"
+
+
+def unregister(catalog: str, schema: str, name: str = "k_means"):
+    """Remove the UDTF without deleting its schema or other objects."""
+    spark = SparkSession.builder.getOrCreate()
+    function_name = ".".join(
+        _quote_identifier(part) for part in (catalog, schema, name)
+    )
+    spark.sql(f"DROP FUNCTION IF EXISTS {function_name}")
     return f"{catalog}.{schema}.{name}"

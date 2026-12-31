@@ -16,9 +16,6 @@ dev = [
     "ipykernel",
 ]
 
-[project.scripts]
-main = "udtf_operator.main:main"
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -28,3 +25,6 @@ packages = ["src"]
 
 [tool.black]
 line-length = 125
+
+[tool.pytest.ini_options]
+markers = ["integration: registers and executes the UDTF on Databricks compute"]

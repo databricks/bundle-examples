@@ -2,14 +2,13 @@ resources:
   jobs:
     register_udtf_job:
       name: register_udtf_job
-      schedule:
-        quartz_cron_expression: '0 0 8 * * ?' # daily at 8am
-        timezone_id: "UTC"
       parameters:
         - name: catalog
           default: ${var.catalog}
         - name: schema
           default: ${var.schema}
+        - name: action
+          default: register
       tasks:
         - task_key: create_udtf
           spark_python_task:
@@ -19,8 +18,16 @@ resources:
               - "{{job.parameters.catalog}}"
               - "--schema"
               - "{{job.parameters.schema}}"
+              - "--action"
+              - "{{job.parameters.action}}"
           environment_key: default
       environments:
         - environment_key: default
           spec:
             environment_version: "4"
+  job_runs:
+    register_udtf:
+      job_id: ${resources.jobs.register_udtf_job.id}
+      lifecycle:
+        triggers:
+          - on_bundle_deploy: true

@@ -1,39 +1,55 @@
 """Pytest configuration providing Spark session and fixture loading."""
 
+import csv
+import json
 import os
-import sys
 import pathlib
+import sys
 from contextlib import contextmanager
 
-
-try:
-    from databricks.connect import DatabricksSession
-    from databricks.sdk import WorkspaceClient
-    from pyspark.sql import SparkSession
-    import pytest
-    import json
-    import csv
-    import os
-except ImportError:
-    raise ImportError(
-        "Test dependencies not found.\n\nRun tests using 'uv run pytest'. See http://docs.astral.sh/uv to learn more about uv."
-    )
+import pytest
 
 
 @pytest.fixture()
-def spark() -> SparkSession:
-    """Provide a SparkSession fixture for tests.
+def spark(request, monkeypatch):
+    """Connect to the explicitly selected Databricks test profile."""
+    profile = os.environ.get("DATABRICKS_CONFIG_PROFILE", "").strip()
+    if not profile:
+        pytest.skip(
+            "Set DATABRICKS_CONFIG_PROFILE explicitly to run integration tests."
+        )
 
-    Minimal example:
-        def test_uses_spark(spark):
-            df = spark.createDataFrame([(1,)], ["x"])
-            assert df.count() == 1
-    """
-    return DatabricksSession.builder.getOrCreate()
+    try:
+        from databricks.connect import DatabricksSession
+        from databricks.sdk import WorkspaceClient
+    except ImportError as exc:
+        raise ImportError(
+            "Test dependencies not found.\n\nRun tests using 'uv run pytest'. See http://docs.astral.sh/uv to learn more about uv."
+        ) from exc
+
+    with _allow_stderr_output(request.config):
+        conf = WorkspaceClient(profile=profile).config
+        if not (
+            conf.serverless_compute_id
+            or conf.cluster_id
+            or os.environ.get("SPARK_REMOTE")
+        ):
+            url = "https://docs.databricks.com/dev-tools/databricks-connect/cluster-config"
+            print(
+                "No compute specified, falling back to serverless compute",
+                file=sys.stderr,
+            )
+            print(f"  see {url} for manual configuration", file=sys.stdout)
+            monkeypatch.setenv("DATABRICKS_SERVERLESS_COMPUTE_ID", "auto")
+
+        builder = DatabricksSession.builder.profile(profile)
+        if hasattr(builder, "validateSession"):
+            builder = builder.validateSession()
+        return builder.getOrCreate()
 
 
 @pytest.fixture()
-def load_fixture(spark: SparkSession):
+def load_fixture(spark):
     """Provide a callable to load JSON or CSV from fixtures/ directory.
 
     Example usage:
@@ -58,19 +74,6 @@ def load_fixture(spark: SparkSession):
     return _loader
 
 
-def _enable_fallback_compute():
-    """Enable serverless compute if no compute is specified."""
-    conf = WorkspaceClient().config
-    if conf.serverless_compute_id or conf.cluster_id or os.environ.get("SPARK_REMOTE"):
-        return
-
-    url = "https://docs.databricks.com/dev-tools/databricks-connect/cluster-config"
-    print("☁️ no compute specified, falling back to serverless compute", file=sys.stderr)
-    print(f"  see {url} for manual configuration", file=sys.stdout)
-
-    os.environ["DATABRICKS_SERVERLESS_COMPUTE_ID"] = "auto"
-
-
 @contextmanager
 def _allow_stderr_output(config: pytest.Config):
     """Temporarily disable pytest output capture."""
@@ -80,17 +83,3 @@ def _allow_stderr_output(config: pytest.Config):
             yield
     else:
         yield
-
-
-def pytest_configure(config: pytest.Config):
-    """Configure pytest session."""
-    with _allow_stderr_output(config):
-        _enable_fallback_compute()
-
-        # Initialize Spark session eagerly, so it is available even when
-        # SparkSession.builder.getOrCreate() is used. For DB Connect 15+,
-        # we validate version compatibility with the remote cluster.
-        if hasattr(DatabricksSession.builder, "validateSession"):
-            DatabricksSession.builder.validateSession().getOrCreate()
-        else:
-            DatabricksSession.builder.getOrCreate()

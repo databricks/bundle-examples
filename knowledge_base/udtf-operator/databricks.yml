@@ -3,6 +3,8 @@
 bundle:
   name: udtf_operator
   uuid: 67b02248-6ca2-4230-8ce5-fc7f5e37c7a5
+  databricks_cli_version: ">= 1.13.0"
+  engine: direct
 
 include:
   - resources/*.yml
@@ -23,15 +25,12 @@ targets:
     # See also https://docs.databricks.com/dev-tools/bundles/deployment-modes.html.
     mode: development
     default: true
-    workspace:
-      host: https://company.databricks.com
     variables:
       catalog: main
       schema: ${workspace.current_user.short_name}
   prod:
     mode: production
     workspace:
-      host: https://company.databricks.com
       # We explicitly deploy to /Workspace/Users/user@company.com to make sure we only have a single copy.
       root_path: /Workspace/Users/user@company.com/.bundle/${bundle.name}/${bundle.target}
     variables:
